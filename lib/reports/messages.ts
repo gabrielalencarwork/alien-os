@@ -4,7 +4,11 @@
 
 import type { MetaAccountHealth } from "@/lib/connectors/meta/accountHealth";
 
-export type ReportKind = "relatorio" | "lembrete";
+export type ReportKind = "relatorio" | "lembrete" | "followup";
+
+export function normalizeReportKind(v: unknown): ReportKind {
+  return v === "lembrete" || v === "followup" ? v : "relatorio";
+}
 
 export const APP_URL = (process.env.NEXT_PUBLIC_APP_URL || "https://os.alienmkt.com.br").replace(/\/$/, "");
 
@@ -37,7 +41,7 @@ export function reminderText(clientName: string, weekStart: string, weekEnd: str
 
 /** Texto do WhatsApp (relatório com link, ou o próprio lembrete). */
 export function whatsappMessage(r: { kind: ReportKind; clientName: string; weekStart: string; weekEnd: string; summary: string; shareToken: string }, origin = APP_URL) {
-  if (r.kind === "lembrete") return r.summary;
+  if (r.kind === "lembrete" || r.kind === "followup") return r.summary;
   return `Olá, ${r.clientName}! Segue o relatório dos seus anúncios na semana de ${rangeLabel(r.weekStart, r.weekEnd)}:\n${origin}/r/${r.shareToken}\n\n${r.summary}`;
 }
 

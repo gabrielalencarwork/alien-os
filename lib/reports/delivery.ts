@@ -4,6 +4,8 @@
  * - Cliente que teve investimento na semana  → "relatorio": resumo + números + link do relatório completo.
  * - Cliente sem investimento na semana       → "lembrete": mensagem curta e educada avisando que os anúncios
  *   ficaram parados (e o motivo, quando a Meta informa: sem saldo / limite de gastos).
+ * - Cliente que pausou o serviço (Pausado)   → "followup": e-mail de relacionamento escrito pela Alien Max,
+ *   um por endereço de e-mail por semana (clientes com o mesmo e-mail recebem um só).
  *
  * E-mail sai pelo Resend (https://resend.com) — variáveis no Vercel:
  *   RESEND_API_KEY ....... chave da API
@@ -15,7 +17,7 @@
  */
 
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { APP_URL, rangeLabel, type ReportKind } from "./messages";
+import { APP_URL, rangeLabel, normalizeReportKind, type ReportKind } from "./messages";
 
 export type { ReportKind } from "./messages";
 
@@ -38,7 +40,7 @@ function layout(title: string, inner: string) {
 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:600px;background:#ffffff;border:1px solid #e0e6e2;border-radius:12px">
 <tr><td style="padding:22px 28px;border-bottom:1px solid #ecf0ed"><span style="font-size:18px;font-weight:bold;color:#05070a">Alien</span><span style="font-size:18px;color:#00874f"> Marketing Inteligente</span></td></tr>
 <tr><td style="padding:26px 28px 8px">${inner}</td></tr>
-<tr><td style="padding:18px 28px 24px;font-size:12px;color:#65716b;border-top:1px solid #ecf0ed">Alien Marketing Inteligente · Montes Claros, MG<br>Responda este e-mail para falar com a nossa equipe.</td></tr>
+<tr><td style="padding:18px 28px 24px;font-size:12px;color:#65716b;border-top:1px solid #ecf0ed">Alien Marketing Inteligente · Belo Horizonte, MG<br>Responda este e-mail para falar com a nossa equipe.</td></tr>
 </table></td></tr></table></body></html>`;
 }
 
@@ -51,11 +53,22 @@ type EmailReport = {
   highlights: string[];
   nextSteps: string[];
   shareToken: string;
-  metrics: { current?: { spend: number; results: number; costPerResult: number }; goals?: { resultLabel?: string | null } };
+  metrics: { current?: { spend: number; results: number; costPerResult: number }; goals?: { resultLabel?: string | null }; followupSubject?: string };
 };
 
 export function renderEmail(r: EmailReport) {
   const period = rangeLabel(r.weekStart, r.weekEnd);
+  if (r.kind === "followup") {
+    const paragraphs = r.summary
+      .split(/\n\s*\n/)
+      .map((p) => `<p style="font-size:15px;line-height:1.6;margin:0 0 14px;color:#3d4742">${esc(p.trim()).replace(/\n/g, "<br>")}</p>`)
+      .join("");
+    return {
+      subject: r.metrics.followupSubject || `Uma ideia para a ${r.clientName}`,
+      text: r.summary,
+      html: layout("Alien Marketing Inteligente", paragraphs),
+    };
+  }
   if (r.kind === "lembrete") {
     return {
       subject: `${r.clientName}: seus anúncios ficaram parados na semana de ${period}`,
@@ -119,7 +132,13 @@ type DeliveryRow = {
   companies?: { name?: string; trade_name?: string; email?: string | null } | null;
 };
 
-export type DeliveryResult = { client: string; kind: ReportKind; status: "enviado" | "sem_email" | "erro" | "ja_enviado"; to?: string; error?: string };
+export type DeliveryResult = {
+  client: string;
+  kind: ReportKind;
+  status: "enviado" | "sem_email" | "erro" | "ja_enviado" | "mesmo_email";
+  to?: string;
+  error?: string;
+};
 
 const MIGRATION_HINT =
   "Faltam as colunas de envio. Rode supabase/migrations/20261106000037_envio_relatorios.sql no SQL Editor do Supabase.";
@@ -142,9 +161,17 @@ export async function sendReportEmails(
   if (error) return { configured: true, results: [], error: /email_sent_at|column/i.test(error.message) ? MIGRATION_HINT : error.message };
 
   const results: DeliveryResult[] = [];
+  // Follow-up: um por endereço de e-mail por semana. Começa com os que já foram enviados nesta semana.
+  const followupSentTo = new Map<string, string>();
+  for (const row of (data || []) as unknown as (DeliveryRow & { email_to?: string | null })[]) {
+    if (normalizeReportKind(row.metrics?.kind) === "followup" && row.email_sent_at) {
+      const addr = (row.companies?.email || "").trim().toLowerCase();
+      if (addr) followupSentTo.set(addr, row.companies?.trade_name || row.companies?.name || "Cliente");
+    }
+  }
   for (const row of (data || []) as unknown as DeliveryRow[]) {
     const client = row.companies?.trade_name || row.companies?.name || "Cliente";
-    const kind: ReportKind = row.metrics?.kind === "lembrete" ? "lembrete" : "relatorio";
+    const kind: ReportKind = normalizeReportKind(row.metrics?.kind);
     if (onlyUnsent && row.email_sent_at) {
       results.push({ client, kind, status: "ja_enviado" });
       continue;
@@ -153,6 +180,15 @@ export async function sendReportEmails(
     if (!EMAIL_RE.test(to)) {
       results.push({ client, kind, status: "sem_email" });
       continue;
+    }
+    if (kind === "followup") {
+      const first = followupSentTo.get(to.toLowerCase());
+      if (first && first !== client) {
+        const note = `Mesmo e-mail de ${first}: o follow-up vai uma vez só.`;
+        await supabase.from("weekly_reports").update({ email_to: to, email_error: note, updated_at: new Date().toISOString() }).eq("id", row.id);
+        results.push({ client, kind, status: "mesmo_email", to, error: note });
+        continue;
+      }
     }
     const mail = renderEmail({
       kind,
@@ -172,6 +208,7 @@ export async function sendReportEmails(
         .update({ email_to: to, email_sent_at: new Date().toISOString(), email_error: null, updated_at: new Date().toISOString() })
         .eq("id", row.id);
       results.push({ client, kind, status: "enviado", to });
+      if (kind === "followup") followupSentTo.set(to.toLowerCase(), client);
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err);
       await supabase.from("weekly_reports").update({ email_to: to, email_error: message, updated_at: new Date().toISOString() }).eq("id", row.id);
@@ -183,8 +220,14 @@ export async function sendReportEmails(
   const acted = results.filter((r) => r.status !== "ja_enviado");
   if (notifyOwner && owner && EMAIL_RE.test(owner) && acted.length) {
     const line = (r: DeliveryResult) =>
-      `${r.client} (${r.kind === "lembrete" ? "lembrete: sem anúncios na semana" : "relatório"}): ${
-        r.status === "enviado" ? `enviado para ${r.to}` : r.status === "sem_email" ? "sem e-mail cadastrado — envie pelo WhatsApp na tela Relatórios" : `ERRO — ${r.error}`
+      `${r.client} (${r.kind === "lembrete" ? "lembrete: sem anúncios na semana" : r.kind === "followup" ? "follow-up: cliente pausado" : "relatório"}): ${
+        r.status === "enviado"
+          ? `enviado para ${r.to}`
+          : r.status === "sem_email"
+            ? "sem e-mail cadastrado — envie pelo WhatsApp na tela Relatórios"
+            : r.status === "mesmo_email"
+              ? (r.error ?? "mesmo e-mail de outro cliente")
+              : `ERRO — ${r.error}`
       }`;
     const lines = acted.map(line);
     try {
@@ -225,7 +268,7 @@ export async function sendTestEmail(supabase: SupabaseClient, reportId?: string)
   if (!row) throw new Error("Nenhum relatório gerado ainda.");
   const client = row.companies?.trade_name || row.companies?.name || "Cliente";
   const mail = renderEmail({
-    kind: row.metrics?.kind === "lembrete" ? "lembrete" : "relatorio",
+    kind: normalizeReportKind(row.metrics?.kind),
     clientName: client,
     weekStart: row.week_start,
     weekEnd: row.week_end,
