@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { todayLocal } from "@/lib/format";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { TaskPriority, TaskStatus, taskRepository } from "@/lib/repositories/taskRepository";
@@ -24,7 +25,7 @@ export function TaskCreateModal({
   const [assigneeName, setAssigneeName] = useState("");
   const [priority, setPriority] = useState<TaskPriority>("Média");
   const [status, setStatus] = useState<TaskStatus>("A Fazer");
-  const [dueDate, setDueDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [dueDate, setDueDate] = useState(() => todayLocal());
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
