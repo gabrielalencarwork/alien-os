@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { todayLocal } from "@/lib/format";
 import { Badge } from "@/components/Badge";
 import { Button } from "@/components/Button";
 import { MeetingType, MEETING_TYPES, meetingRepository } from "@/lib/repositories/meetingRepository";
@@ -21,7 +22,7 @@ export function MeetingCreateModal({
   const [title, setTitle] = useState("");
   const [companyId, setCompanyId] = useState("");
   const [type, setType] = useState<MeetingType>("Reunião Estratégica");
-  const [date, setDate] = useState(() => new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(() => todayLocal());
   const [startTime, setStartTime] = useState("14:00");
   const [durationMinutes, setDurationMinutes] = useState(60);
   const [meetingLink, setMeetingLink] = useState("");
