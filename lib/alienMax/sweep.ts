@@ -282,7 +282,16 @@ export async function runAlienMaxSweep({ trigger, sync = true }: { trigger: Swee
 
     const segments = new Map((companiesRes.data || []).map((c) => [c.id, c.segment as string | null]));
 
-    const targets = clients.filter((c) => c.platforms.length > 0);
+    // Clientes pausados por decisão própria não geram alertas (recebem o follow-up semanal por e-mail).
+    const paused = clients.filter((c) => c.paused).map((c) => c.companyId);
+    if (paused.length) {
+      await supabase
+        .from("alien_max_insights")
+        .update({ status: "EXPIRED", updated_at: new Date().toISOString() })
+        .in("company_id", paused)
+        .eq("status", "PENDING");
+    }
+    const targets = clients.filter((c) => c.platforms.length > 0 && !c.paused);
 
     await Promise.all(
       targets.map(async (client) => {

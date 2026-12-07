@@ -9,7 +9,7 @@ import { getUniversalClient } from "@/lib/supabase/universal";
 import { getAnthropic, ALIEN_MAX_MODEL } from "@/lib/ai/anthropic";
 import { getClientResults, type ClientResult, type PeriodTotals, type CampaignSummary, type ClientGoals } from "@/lib/central/clientResults";
 import { attachMetaHealth } from "@/lib/connectors/meta/accountHealth";
-import { inactiveReason, reminderText, type ReportKind } from "@/lib/reports/messages";
+import { inactiveReason, reminderText, normalizeReportKind, type ReportKind } from "@/lib/reports/messages";
 
 const TZ = "America/Sao_Paulo";
 
@@ -24,8 +24,11 @@ export interface WeeklyReportMetrics {
   daily: { date: string; results: number; spend: number }[];
   topCampaigns: CampaignSummary[];
   platforms: string[];
-  /** "relatorio" quando houve investimento na semana; "lembrete" quando os anúncios ficaram parados. */
+  /** "relatorio" quando houve investimento na semana; "lembrete" quando os anúncios ficaram parados;
+   *  "followup" quando o cliente pausou o serviço por decisão própria. */
   kind?: ReportKind;
+  /** Assunto do e-mail de follow-up (escrito pela Alien Max). */
+  followupSubject?: string;
   inactiveReason?: "sem_saldo" | "limite_gasto" | null;
 }
 
@@ -160,6 +163,54 @@ export function describeForReport(c: ClientResult, weekStart: string, weekEnd: s
   return lines.filter((l) => l !== null).join("\n");
 }
 
+const FOLLOWUP_TOOL = {
+  name: "escrever_followup",
+  description: "Devolve o e-mail de follow-up para um cliente que pausou o serviço.",
+  input_schema: {
+    type: "object" as const,
+    properties: {
+      assunto: { type: "string", description: "Assunto curto e humano, sem caixa alta e sem emoji (até 60 caracteres)." },
+      mensagem: { type: "string", description: "Corpo do e-mail em texto simples, 60 a 130 palavras, em parágrafos curtos." },
+    },
+    required: ["assunto", "mensagem"],
+  },
+};
+
+const FOLLOWUP_SYSTEM = `Você escreve, em nome da Alien Marketing Inteligente (agência de marketing digital de Belo Horizonte), um e-mail semanal de follow-up para um cliente que PAUSOU os serviços de tráfego pago por decisão própria.
+Objetivo: manter o relacionamento e deixar a porta aberta para retomar, sem pressão.
+Regras:
+- Português do Brasil, tom humano, próximo e respeitoso. Trate por "você". Sem emoji.
+- Comece com "Olá, <nome do cliente>!".
+- Traga UMA ideia prática e específica para o segmento do cliente (marketing digital, atendimento, Google Meu Negócio, Instagram, avaliações, sazonalidade do mês etc.), que ele consiga aplicar mesmo sem anúncios.
+- Nunca invente números, resultados, cases, preços, promoções ou prazos. Não fale das contas de anúncios dele nem de valores.
+- Não repita ideias, aberturas ou frases dos e-mails anteriores listados.
+- Feche com um convite leve: quando quiser retomar ou conversar, é só responder este e-mail.
+- Última linha: "Se preferir não receber estas mensagens, é só responder pedindo."
+- Assine: "Equipe Alien Marketing Inteligente".`;
+
+export async function writeFollowUp(c: { name: string; segment: string | null; pausedSince?: string | null }, weekEnd: string, previous: string[]) {
+  const prompt = [
+    `Cliente: ${c.name}`,
+    `Segmento: ${c.segment || "não informado"}`,
+    `Data de hoje (semana que terminou): ${weekEnd}`,
+    previous.length ? `E-mails anteriores (não repetir):\n${previous.map((p, i) => `${i + 1}. ${p}`).join("\n")}` : "Este é o primeiro follow-up.",
+  ].join("\n");
+  const res = await getAnthropic().messages.create({
+    model: ALIEN_MAX_MODEL,
+    max_tokens: 800,
+    system: FOLLOWUP_SYSTEM,
+    tools: [FOLLOWUP_TOOL],
+    tool_choice: { type: "tool", name: FOLLOWUP_TOOL.name },
+    messages: [{ role: "user", content: prompt }],
+  });
+  const block = res.content.find((b) => b.type === "tool_use");
+  if (!block || block.type !== "tool_use") throw new Error("A Alien Max não devolveu o texto do follow-up.");
+  const input = block.input as { assunto?: string; mensagem?: string };
+  if (!input.mensagem?.trim()) throw new Error("A Alien Max devolveu o follow-up vazio.");
+  const subject = (input.assunto || `Uma ideia para a ${c.name}`).trim().slice(0, 120);
+  return { subject: subject.charAt(0).toUpperCase() + subject.slice(1), message: input.mensagem.trim() };
+}
+
 export async function writeReportText(prompt: string) {
   const res = await getAnthropic().messages.create({
     model: ALIEN_MAX_MODEL,
@@ -222,13 +273,31 @@ export async function generateWeeklyReports({
     targets.map(async (c) => {
       try {
         const syncedUntil = c.lastSyncedAt ? localDate(new Date(c.lastSyncedAt)) : null;
-        // Relatório só para quem teve anúncios rodando na semana (≥ R$ 1 investido); os demais recebem um lembrete educado.
-        const kind: ReportKind = c.current.spend >= 1 ? "relatorio" : "lembrete";
+        // Relatório só para quem teve anúncios rodando na semana (≥ R$ 1 investido).
+        // Sem investimento: cliente que pausou por decisão própria recebe follow-up; os demais, um lembrete educado.
+        const kind: ReportKind = c.current.spend >= 1 ? "relatorio" : c.paused ? "followup" : "lembrete";
         const reason = kind === "lembrete" ? inactiveReason(c.metaHealth) : null;
-        const text =
-          kind === "relatorio"
-            ? await writeReportText(describeForReport(c, weekStart, weekEnd, syncedUntil))
-            : { summary: reminderText(c.name, weekStart, weekEnd, reason), highlights: [] as string[], nextSteps: [] as string[] };
+        let followupSubject: string | undefined;
+        let text: { summary: string; highlights: string[]; nextSteps: string[] };
+        if (kind === "relatorio") {
+          text = await writeReportText(describeForReport(c, weekStart, weekEnd, syncedUntil));
+        } else if (kind === "followup") {
+          const { data: prev } = await supabase
+            .from("weekly_reports")
+            .select("summary, metrics")
+            .eq("company_id", c.companyId)
+            .lt("week_start", weekStart)
+            .order("week_start", { ascending: false })
+            .limit(6);
+          const previous = (prev || [])
+            .filter((r) => normalizeReportKind((r.metrics as { kind?: unknown } | null)?.kind) === "followup")
+            .map((r) => String(r.summary || "").slice(0, 400));
+          const f = await writeFollowUp({ name: c.name, segment: c.segment }, weekEnd, previous);
+          followupSubject = f.subject;
+          text = { summary: f.message, highlights: [], nextSteps: [] };
+        } else {
+          text = { summary: reminderText(c.name, weekStart, weekEnd, reason), highlights: [], nextSteps: [] };
+        }
         const metrics: WeeklyReportMetrics = {
           period: results.period,
           current: c.current,
@@ -242,6 +311,7 @@ export async function generateWeeklyReports({
           platforms: c.platforms.map((p) => (p.platform === "meta-ads" ? "Meta Ads" : "Google Ads")),
           kind,
           inactiveReason: reason,
+          ...(followupSubject ? { followupSubject } : {}),
         };
         const { error } = await supabase.from("weekly_reports").upsert(
           {
@@ -297,7 +367,7 @@ export function mapReport(r: Row): WeeklyReport {
     highlights: Array.isArray(r.highlights) ? r.highlights : [],
     nextSteps: Array.isArray(r.next_steps) ? r.next_steps : [],
     shareToken: r.share_token,
-    kind: r.metrics?.kind === "lembrete" ? "lembrete" : "relatorio",
+    kind: normalizeReportKind(r.metrics?.kind),
     clientEmail: r.companies?.email || null,
     clientPhone: r.companies?.phone || null,
     emailTo: r.email_to ?? null,

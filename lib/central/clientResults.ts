@@ -6,6 +6,7 @@
  * Uso apenas no servidor (precisa da chave de serviço para ler todas as contas).
  */
 
+import { normalizeServiceStatus } from "@/lib/clients/serviceStatus";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { getUniversalClient } from "@/lib/supabase/universal";
 
@@ -52,6 +53,9 @@ export interface ClientGoals {
 export interface ClientResult {
   companyId: string;
   name: string;
+  /** Cliente pausou o serviço por decisão própria (companies.service_status = 'Pausado'). */
+  paused: boolean;
+  segment: string | null;
   goals: ClientGoals;
   platforms: { platform: Platform; accountId: string; accountName: string; lastSyncedAt: string | null }[];
   current: PeriodTotals;
@@ -303,6 +307,8 @@ export async function getClientResults(supabaseArg?: SupabaseClient, endDate?: s
     const result: ClientResult = {
       companyId: company.id,
       name: company.trade_name || company.name,
+      paused: normalizeServiceStatus(company.service_status) === "Pausado",
+      segment: company.segment ?? null,
       goals: {
         objective: company.primary_objective ?? null,
         resultLabel: company.result_label ?? null,

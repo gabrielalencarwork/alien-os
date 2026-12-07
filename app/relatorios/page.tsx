@@ -7,6 +7,9 @@ import { brl } from "@/lib/format";
 import { whatsappLink, whatsappMessage } from "@/lib/reports/messages";
 import { Panel, SmallButton, ErrorNote, Skeleton, EmptyState, Delta } from "@/components/central/ui";
 
+/** Follow-up de clientes com o mesmo e-mail sai uma vez só; não é erro. */
+const sameEmail = (e: string | null | undefined) => !!e && e.startsWith("Mesmo e-mail");
+
 function rangeLabel(start: string, end: string) {
   const f = (d: string) => new Date(`${d}T12:00:00Z`).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
   return `${f(start)} a ${f(end)}`;
@@ -97,14 +100,20 @@ export default function RelatoriosPage() {
     }
   };
 
-  const sendTest = async () => {
-    setBusy("test");
+  const sendTest = async (kind?: "followup") => {
+    setBusy(kind === "followup" ? "test-followup" : "test");
     setNotice(null);
     try {
-      const res = await fetch("/api/relatorios/teste", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const res = await fetch("/api/relatorios/teste", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(kind ? { kind } : {}),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
-      setNotice(`E-mail de teste (relatório de ${data.client}) enviado para ${data.to}. Confira a caixa de entrada e o spam.`);
+      setNotice(
+        `E-mail de teste (${kind === "followup" ? "follow-up" : "relatório"} de ${data.client}) enviado para ${data.to}. Confira a caixa de entrada e o spam.`
+      );
     } catch (err) {
       setNotice(`Teste não enviado: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -134,12 +143,19 @@ export default function RelatoriosPage() {
         <div>
           <h1 className="font-display text-[28px] font-bold text-ink leading-tight">Relatórios</h1>
           <p className="text-[13px] text-muted mt-0.5">
-            Toda segunda às 6h: relatório para quem teve anúncios rodando na semana e lembrete educado para quem ficou parado. O e-mail sai sozinho para quem tem e-mail cadastrado; o WhatsApp é com 1 clique.
+            Toda segunda às 6h: relatório para quem teve anúncios rodando na semana, follow-up para quem pausou o serviço e lembrete educado para quem ficou parado. O e-mail sai sozinho para quem tem e-mail cadastrado, com cópia para a Alien; o WhatsApp é com 1 clique.
           </p>
         </div>
         <div className="shrink-0 whitespace-nowrap flex gap-1.5">
-          <SmallButton onClick={sendTest} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
+          <SmallButton onClick={() => sendTest()} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
             {busy === "test" ? "Enviando teste…" : "Enviar e-mail de teste"}
+          </SmallButton>
+          <SmallButton
+            onClick={() => sendTest("followup")}
+            disabled={!!busy || !!error}
+            title="A Alien Max escreve agora um follow-up para um cliente pausado e envia só para o e-mail da Alien"
+          >
+            {busy === "test-followup" ? "Escrevendo…" : "Testar follow-up"}
           </SmallButton>
           <SmallButton variant="primary" onClick={() => generate({}, "all")} disabled={!!busy || !!error}>
             {busy === "all" ? "Gerando… (até 1 min)" : "Gerar da última semana"}
@@ -185,26 +201,39 @@ export default function RelatoriosPage() {
                             Lembrete · anúncios parados
                           </span>
                         )}
+                        {r.kind === "followup" && (
+                          <span className="text-[11px] px-1.5 py-0.5 rounded bg-sky-100 text-sky-800" title="Cliente pausou o serviço: vai um e-mail de relacionamento no lugar do relatório">
+                            Follow-up · cliente pausado
+                          </span>
+                        )}
                         <span className={`text-[11px] px-1.5 py-0.5 rounded ${r.status === "Enviado" ? "bg-accent/10 text-accent" : "bg-raised text-muted"}`}>
                           {r.status === "Enviado" ? "WhatsApp enviado" : "WhatsApp pendente"}
                         </span>
                         <span
                           className={`text-[11px] px-1.5 py-0.5 rounded ${
-                            r.emailSentAt ? "bg-accent/10 text-accent" : r.emailError ? "bg-red-100 text-red-800" : "bg-raised text-muted"
+                            r.emailSentAt
+                              ? "bg-accent/10 text-accent"
+                              : r.emailError && !sameEmail(r.emailError)
+                                ? "bg-red-100 text-red-800"
+                                : "bg-raised text-muted"
                           }`}
                           title={r.emailError || r.emailTo || r.clientEmail || "Cadastre o e-mail em Clientes → Editar dados"}
                         >
                           {r.emailSentAt
                             ? `E-mail enviado ${sentDate(r.emailSentAt)}`
                             : r.emailError
-                              ? "E-mail com erro"
+                              ? sameEmail(r.emailError)
+                                ? "Mesmo e-mail de outro cliente"
+                                : "E-mail com erro"
                               : r.clientEmail
                                 ? "E-mail pendente"
                                 : "Sem e-mail cadastrado"}
                         </span>
                       </div>
-                      {r.emailError && <div className="text-[12px] text-danger mt-0.5">E-mail: {r.emailError}</div>}
-                      <div className={`text-[12px] text-muted mt-0.5 flex flex-wrap gap-x-4 ${r.kind === "lembrete" ? "hidden" : ""}`}>
+                      {r.emailError && (
+                        <div className={`text-[12px] mt-0.5 ${sameEmail(r.emailError) ? "text-muted" : "text-danger"}`}>E-mail: {r.emailError}</div>
+                      )}
+                      <div className={`text-[12px] text-muted mt-0.5 flex flex-wrap gap-x-4 ${r.kind !== "relatorio" ? "hidden" : ""}`}>
                         <span>
                           Investido <span className="font-mono text-ink">{brl(m.current.spend)}</span>
                         </span>
