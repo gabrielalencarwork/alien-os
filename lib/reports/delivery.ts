@@ -138,7 +138,12 @@ export function emailConfigured() {
   return !!process.env.RESEND_API_KEY;
 }
 
-export async function sendEmail(msg: { to: string; subject: string; html: string; text: string }) {
+/** Cópia de todo e-mail enviado a cliente (pedido do Gabriel). Pode ser trocada por REPORTS_CC no Vercel. */
+export function clientCopyAddress() {
+  return (process.env.REPORTS_CC || "alientrafego@gmail.com").trim();
+}
+
+export async function sendEmail(msg: { to: string; subject: string; html: string; text: string; cc?: string }) {
   const key = process.env.RESEND_API_KEY;
   if (!key) throw new Error("E-mail não configurado: falta RESEND_API_KEY no Vercel.");
   const from = process.env.REPORTS_FROM_EMAIL || "Alien Marketing Inteligente <relatorios@alienmkt.com.br>";
@@ -146,7 +151,15 @@ export async function sendEmail(msg: { to: string; subject: string; html: string
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from, to: [msg.to], subject: msg.subject, html: msg.html, text: msg.text, ...(replyTo ? { reply_to: replyTo } : {}) }),
+    body: JSON.stringify({
+      from,
+      to: [msg.to],
+      ...(msg.cc && msg.cc.toLowerCase() !== msg.to.toLowerCase() ? { cc: [msg.cc] } : {}),
+      subject: msg.subject,
+      html: msg.html,
+      text: msg.text,
+      ...(replyTo ? { reply_to: replyTo } : {}),
+    }),
   });
   const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
   if (!res.ok) throw new Error(`Resend ${res.status}: ${body.message || body.name || "erro desconhecido"}`);
@@ -238,7 +251,7 @@ export async function sendReportEmails(
       metrics: row.metrics || {},
     });
     try {
-      await sendEmail({ to, ...mail });
+      await sendEmail({ to, ...mail, cc: EMAIL_RE.test(clientCopyAddress()) ? clientCopyAddress() : undefined });
       await supabase
         .from("weekly_reports")
         .update({ email_to: to, email_sent_at: new Date().toISOString(), email_error: null, updated_at: new Date().toISOString() })
@@ -313,6 +326,38 @@ export async function sendTestEmail(supabase: SupabaseClient, reportId?: string)
     nextSteps: Array.isArray(row.next_steps) ? row.next_steps : [],
     shareToken: row.share_token,
     metrics: row.metrics || {},
+  });
+  await sendEmail({ to: owner, ...mail, subject: `[TESTE] ${mail.subject}` });
+  return { to: owner, client };
+}
+
+/** Follow-up de teste: a Alien Max escreve agora, para um cliente pausado, e envia só para a Alien. Nada é gravado. */
+export async function sendTestFollowUp(supabase: SupabaseClient): Promise<{ to: string; client: string }> {
+  const owner = (process.env.REPORTS_REPLY_TO || "").trim();
+  if (!EMAIL_RE.test(owner)) throw new Error("Falta REPORTS_REPLY_TO no Vercel (o e-mail que recebe o teste).");
+  const { data, error } = await supabase
+    .from("companies")
+    .select("name, trade_name, segment")
+    .eq("service_status", "Pausado")
+    .order("updated_at", { ascending: false })
+    .limit(1);
+  if (error) throw new Error(error.message);
+  const c = (data || [])[0] as { name: string; trade_name: string | null; segment: string | null } | undefined;
+  if (!c) throw new Error("Nenhum cliente marcado como Pausado. Marque em Clientes → Editar dados → Situação do serviço.");
+  const client = c.trade_name || c.name;
+  const { writeFollowUp } = await import("./weeklyReport");
+  const today = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+  const f = await writeFollowUp({ name: client, segment: c.segment }, today, []);
+  const mail = renderEmail({
+    kind: "followup",
+    clientName: client,
+    weekStart: today,
+    weekEnd: today,
+    summary: f.message,
+    highlights: [],
+    nextSteps: [],
+    shareToken: "",
+    metrics: { followupSubject: f.subject },
   });
   await sendEmail({ to: owner, ...mail, subject: `[TESTE] ${mail.subject}` });
   return { to: owner, client };

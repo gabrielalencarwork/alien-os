@@ -100,14 +100,20 @@ export default function RelatoriosPage() {
     }
   };
 
-  const sendTest = async () => {
-    setBusy("test");
+  const sendTest = async (kind?: "followup") => {
+    setBusy(kind === "followup" ? "test-followup" : "test");
     setNotice(null);
     try {
-      const res = await fetch("/api/relatorios/teste", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const res = await fetch("/api/relatorios/teste", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(kind ? { kind } : {}),
+      });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.error || `Erro ${res.status}`);
-      setNotice(`E-mail de teste (relatório de ${data.client}) enviado para ${data.to}. Confira a caixa de entrada e o spam.`);
+      setNotice(
+        `E-mail de teste (${kind === "followup" ? "follow-up" : "relatório"} de ${data.client}) enviado para ${data.to}. Confira a caixa de entrada e o spam.`
+      );
     } catch (err) {
       setNotice(`Teste não enviado: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
@@ -137,12 +143,19 @@ export default function RelatoriosPage() {
         <div>
           <h1 className="font-display text-[28px] font-bold text-ink leading-tight">Relatórios</h1>
           <p className="text-[13px] text-muted mt-0.5">
-            Toda segunda às 6h: relatório para quem teve anúncios rodando na semana, follow-up para quem pausou o serviço e lembrete educado para quem ficou parado. O e-mail sai sozinho para quem tem e-mail cadastrado; o WhatsApp é com 1 clique.
+            Toda segunda às 6h: relatório para quem teve anúncios rodando na semana, follow-up para quem pausou o serviço e lembrete educado para quem ficou parado. O e-mail sai sozinho para quem tem e-mail cadastrado, com cópia para a Alien; o WhatsApp é com 1 clique.
           </p>
         </div>
         <div className="shrink-0 whitespace-nowrap flex gap-1.5">
-          <SmallButton onClick={sendTest} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
+          <SmallButton onClick={() => sendTest()} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
             {busy === "test" ? "Enviando teste…" : "Enviar e-mail de teste"}
+          </SmallButton>
+          <SmallButton
+            onClick={() => sendTest("followup")}
+            disabled={!!busy || !!error}
+            title="A Alien Max escreve agora um follow-up para um cliente pausado e envia só para o e-mail da Alien"
+          >
+            {busy === "test-followup" ? "Escrevendo…" : "Testar follow-up"}
           </SmallButton>
           <SmallButton variant="primary" onClick={() => generate({}, "all")} disabled={!!busy || !!error}>
             {busy === "all" ? "Gerando… (até 1 min)" : "Gerar da última semana"}
