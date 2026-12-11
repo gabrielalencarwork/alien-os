@@ -3,7 +3,7 @@ Uso: python3 gerar_fatura.py fatura.json saida.pdf
 """
 import base64, html, json, sys, pathlib
 import segno
-from pix import brcode
+from pix import brcode, crc16
 
 HERE = pathlib.Path(__file__).parent
 FONTS = HERE / "fonts"
@@ -21,7 +21,12 @@ def font_faces():
     return "\n".join(out)
 
 def build(c):
-    code = brcode(c["pix_chave"], c["valor"], c["pix_nome"], c["pix_cidade"], c["txid"], c.get("pix_descricao"))
+    # Código gerado no app da InfinitePay (preferido) ou, sem ele, montado aqui com a chave Pix.
+    code = c.get("pix_codigo") or brcode(c["pix_chave"], c["valor"], c["pix_nome"], c["pix_cidade"], c["txid"], c.get("pix_descricao"))
+    if crc16(code[:-4]) != code[-4:]:
+        raise SystemExit("Código Pix inválido: o CRC no fim do código não confere. Copie o código de novo.")
+    if f"54{len(f'{c['valor']:.2f}'):02d}{c['valor']:.2f}" not in code:
+        raise SystemExit("O valor dentro do código Pix não bate com o valor da fatura.")
     qr = segno.make(code, error="m")
     qr_svg = qr.svg_inline(scale=1, border=0, dark="#141A17", omitsize=True)
     code_wrapped = "".join(f"{code[i:i+78]}<br>" for i in range(0, len(code), 78))
