@@ -150,7 +150,7 @@ export default function RelatoriosPage() {
         </div>
         <div className="shrink-0 whitespace-nowrap flex gap-1.5">
           <SmallButton onClick={() => setSiteOpen(true)} title="Envia um relatório do site (PDF) para o e-mail do cliente, com prévia antes">
-            Relatório do site
+            Relatório do site / fatura
           </SmallButton>
           <SmallButton onClick={() => sendTest()} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
             {busy === "test" ? "Enviando teste…" : "Enviar e-mail de teste"}
