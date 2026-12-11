@@ -6,6 +6,7 @@ import type { WeeklyReport } from "@/lib/reports/weeklyReport";
 import { brl } from "@/lib/format";
 import { whatsappLink, whatsappMessage } from "@/lib/reports/messages";
 import { Panel, SmallButton, ErrorNote, Skeleton, EmptyState, Delta } from "@/components/central/ui";
+import { SiteReportModal } from "@/components/relatorios/SiteReportModal";
 
 /** Follow-up de clientes com o mesmo e-mail sai uma vez só; não é erro. */
 const sameEmail = (e: string | null | undefined) => !!e && e.startsWith("Mesmo e-mail");
@@ -25,6 +26,7 @@ export default function RelatoriosPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [siteOpen, setSiteOpen] = useState(false);
 
   const load = useCallback(async () => {
     const res = await weeklyReportRepository.list();
@@ -147,6 +149,9 @@ export default function RelatoriosPage() {
           </p>
         </div>
         <div className="shrink-0 whitespace-nowrap flex gap-1.5">
+          <SmallButton onClick={() => setSiteOpen(true)} title="Envia um relatório do site (PDF) para o e-mail do cliente, com prévia antes">
+            Relatório do site
+          </SmallButton>
           <SmallButton onClick={() => sendTest()} disabled={!!busy || !!error} title="Envia o relatório mais recente só para o e-mail da Alien">
             {busy === "test" ? "Enviando teste…" : "Enviar e-mail de teste"}
           </SmallButton>
@@ -285,6 +290,7 @@ export default function RelatoriosPage() {
           </ul>
         </Panel>
       ))}
+          <SiteReportModal open={siteOpen} onClose={() => setSiteOpen(false)} />
     </main>
   );
 }

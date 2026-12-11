@@ -29,12 +29,12 @@ function brl(n: number) {
 // E-mail
 // ---------------------------------------------------------------------------
 
-function esc(s: string) {
+export function esc(s: string) {
   return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 }
 
 // Identidade Alien (nov/2026): fundo claro, verde esmeralda, menta de apoio, Outfit nos títulos e Inter no texto.
-const BRAND = {
+export const BRAND = {
   emerald: "#17855C",
   mint: "#9FF0C8",
   mintSoft: "#BFF8DC",
@@ -45,18 +45,18 @@ const BRAND = {
   muted: "#66736C",
   line: "#E3E9E5",
 };
-const FONT_TITLE = "'Outfit',Arial,Helvetica,sans-serif";
-const FONT_TEXT = "'Inter',Arial,Helvetica,sans-serif";
+export const FONT_TITLE = "'Outfit',Arial,Helvetica,sans-serif";
+export const FONT_TEXT = "'Inter',Arial,Helvetica,sans-serif";
 
 /** Estilos reaproveitados no corpo dos e-mails. */
-const S = {
+export const S = {
   p: `font-family:${FONT_TEXT};font-size:15px;line-height:1.65;margin:0 0 14px;color:${BRAND.body}`,
   h1: `font-family:${FONT_TITLE};font-size:24px;line-height:1.25;font-weight:700;margin:0 0 14px;color:${BRAND.ink}`,
   eyebrow: `font-family:${FONT_TEXT};font-size:12px;letter-spacing:.06em;text-transform:uppercase;font-weight:600;margin:0 0 6px;color:${BRAND.emerald}`,
   button: `display:inline-block;background:${BRAND.emerald};color:#ffffff;text-decoration:none;font-family:${FONT_TEXT};font-weight:600;font-size:14px;padding:13px 22px;border-radius:10px`,
 };
 
-function layout(title: string, inner: string) {
+export function layout(title: string, inner: string) {
   return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>${esc(title)}</title>
 <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@600;700&family=Inter:wght@400;600&display=swap" rel="stylesheet"></head>
 <body style="margin:0;background:${BRAND.cream};font-family:${FONT_TEXT};color:${BRAND.ink}">

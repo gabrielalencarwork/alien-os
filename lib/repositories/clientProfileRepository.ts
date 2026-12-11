@@ -40,6 +40,17 @@ export class ClientProfileRepository {
     };
   }
 
+  /** Clientes ativos com o e-mail cadastrado (para envios por e-mail). */
+  async listWithEmail(): Promise<{ id: string; name: string; email: string }[]> {
+    const { data, error } = await getUniversalClient()
+      .from("companies")
+      .select("id, name, trade_name, email")
+      .eq("active", true)
+      .order("name");
+    if (error) throw new Error(error.message);
+    return (data || []).map((c) => ({ id: c.id, name: c.trade_name || c.name, email: c.email || "" }));
+  }
+
   async update(companyId: string, p: ClientProfile, before?: ClientProfile): Promise<void> {
     const name = p.tradeName.trim();
     if (!name) throw new Error("Informe o nome do cliente.");
