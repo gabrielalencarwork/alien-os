@@ -14,12 +14,38 @@ export type SiteReportEmail = {
   body: string;
   /** Nome do arquivo anexado, mostrado no aviso do e-mail. */
   attachmentName?: string | null;
+  /** Páginas do relatório mostradas como imagem no corpo do e-mail (src = "cid:<cid>"). */
+  images?: { cid: string; alt: string }[];
 };
 
-function renderBody(body: string) {
-  return body
-    .trim()
-    .split(/\n\s*\n/)
+/** Linha do texto que marca onde entram as imagens. Sem ela, as imagens entram depois do 2º parágrafo. */
+export const IMAGES_MARKER = "[imagens]";
+
+function renderImages(images: { cid: string; alt: string }[]) {
+  return images
+    .map(
+      (img) =>
+        `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin:4px 0 16px"><tr><td style="border:1px solid ${BRAND.line};border-radius:12px;overflow:hidden;line-height:0;font-size:0">
+<img src="cid:${esc(img.cid)}" alt="${esc(img.alt)}" width="544" style="display:block;width:100%;max-width:544px;height:auto;border:0"></td></tr></table>`
+    )
+    .join("");
+}
+
+function renderBody(body: string, images: { cid: string; alt: string }[] = []) {
+  const blocks = body.trim().split(/\n\s*\n/);
+  const markerAt = blocks.findIndex((b) => b.trim().toLowerCase() === IMAGES_MARKER);
+  const insertAfter = markerAt >= 0 ? markerAt : Math.min(1, blocks.length - 1);
+  return blocks
+    .map((block, i) => {
+      const imgs = images.length && i === insertAfter ? renderImages(images) : "";
+      if (i === markerAt) return imgs;
+      return renderBlock(block) + imgs;
+    })
+    .join("");
+}
+
+function renderBlock(block: string) {
+  return [block]
     .map((block) => {
       const lines = block.split("\n").map((l) => l.trim()).filter(Boolean);
       const isList = lines.length > 0 && lines.every((l) => /^[•\-–]\s*/.test(l));
@@ -38,19 +64,38 @@ export function renderSiteReportEmail(r: SiteReportEmail) {
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 16px;width:100%"><tr><td style="padding:12px 14px;background:${BRAND.mintBg};border:1px solid ${BRAND.mintSoft};border-radius:12px;font-family:${FONT_TEXT};font-size:13px;color:${BRAND.body}">
 <strong style="color:${BRAND.emerald}">Relatório em anexo</strong> · ${esc(r.attachmentName)}</td></tr></table>`
     : "";
-  const inner = `<p style="${S.eyebrow}">Relatório do site</p>${renderBody(r.body)}${attachment}`;
-  return { subject: r.subject, html: layout(r.subject, inner), text: r.body.trim() };
+  const inner = `<p style="${S.eyebrow}">Relatório do site</p>${renderBody(r.body, r.images)}${attachment}`;
+  const text = r.body
+    .trim()
+    .split(/\n\s*\n/)
+    .filter((b) => b.trim().toLowerCase() !== IMAGES_MARKER)
+    .join("\n\n");
+  return { subject: r.subject, html: layout(r.subject, inner), text };
 }
 
 export async function sendSiteReportEmail(
-  r: SiteReportEmail & { to: string; pdf?: { filename: string; base64: string } | null }
+  r: SiteReportEmail & {
+    to: string;
+    pdf?: { filename: string; base64: string } | null;
+    /** Imagens das páginas, embutidas no corpo (Content-ID). */
+    inlineImages?: { cid: string; filename: string; base64: string; contentType: string }[];
+  }
 ): Promise<{ id: string | null; to: string; cc: string | null }> {
   const key = process.env.RESEND_API_KEY;
   if (!key) throw new Error("E-mail não configurado: falta RESEND_API_KEY no Vercel.");
   const from = process.env.REPORTS_FROM_EMAIL || "Alien Marketing Inteligente <relatorios@alienmkt.com.br>";
   const replyTo = process.env.REPORTS_REPLY_TO;
   const cc = clientCopyAddress();
-  const mail = renderSiteReportEmail({ ...r, attachmentName: r.pdf?.filename ?? r.attachmentName });
+  const inline = r.inlineImages || [];
+  const mail = renderSiteReportEmail({
+    ...r,
+    attachmentName: r.pdf?.filename ?? r.attachmentName,
+    images: inline.map((i, n) => ({ cid: i.cid, alt: `Página ${n + 1} do relatório` })),
+  });
+  const attachments = [
+    ...(r.pdf ? [{ filename: r.pdf.filename, content: r.pdf.base64 }] : []),
+    ...inline.map((i) => ({ filename: i.filename, content: i.base64, content_type: i.contentType, content_id: i.cid })),
+  ];
   const useCc = !!cc && cc.toLowerCase() !== r.to.toLowerCase();
   const res = await fetch("https://api.resend.com/emails", {
     method: "POST",
@@ -63,7 +108,7 @@ export async function sendSiteReportEmail(
       html: mail.html,
       text: mail.text,
       ...(replyTo ? { reply_to: replyTo } : {}),
-      ...(r.pdf ? { attachments: [{ filename: r.pdf.filename, content: r.pdf.base64 }] } : {}),
+      ...(attachments.length ? { attachments } : {}),
     }),
   });
   const body = (await res.json().catch(() => ({}))) as { id?: string; message?: string; name?: string };
