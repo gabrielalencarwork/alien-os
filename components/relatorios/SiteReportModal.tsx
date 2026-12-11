@@ -36,11 +36,30 @@ Qualquer dúvida, é só responder este e-mail.
 Equipe Alien Marketing Inteligente`;
 }
 
+function defaultInvoiceBody(client: string) {
+  return `Olá!
+
+Segue em anexo a fatura de ${monthLabel().toLowerCase()} referente aos serviços da Alien para a ${client}.
+
+O pagamento pode ser feito por Pix, pelo QR Code ou pelo código copia e cola que estão na fatura. Depois de pagar, é só enviar o comprovante pelo WhatsApp (31) 98470-6088.
+
+Qualquer dúvida, é só responder este e-mail.
+
+Equipe Alien Marketing Inteligente`;
+}
+
+type Kind = "relatorio" | "fatura";
+const KIND_TEXT: Record<Kind, { subject: (c: string) => string; body: (c: string) => string }> = {
+  relatorio: { subject: (c) => `Relatório do site ${c} · ${monthLabel()}`, body: defaultBody },
+  fatura: { subject: (c) => `Fatura Alien · ${c} · ${monthLabel()}`, body: defaultInvoiceBody },
+};
+
 /** Envio do relatório do site (PDF anexado) para o e-mail cadastrado do cliente, com prévia antes de enviar. */
 export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const [clients, setClients] = useState<Client[] | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [companyId, setCompanyId] = useState("");
+  const [kind, setKind] = useState<Kind>("relatorio");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [file, setFile] = useState<File | null>(null);
@@ -144,9 +163,20 @@ export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () 
     setCompanyId(id);
     const c = clients?.find((x) => x.id === id);
     if (c) {
-      if (!subject) setSubject(`Relatório do site ${c.name} · ${monthLabel()}`);
-      if (!body) setBody(defaultBody(c.name));
+      if (!subject) setSubject(KIND_TEXT[kind].subject(c.name));
+      if (!body) setBody(KIND_TEXT[kind].body(c.name));
     }
+    setPreview(null);
+    setConfirming(false);
+  };
+
+  /** Troca o tipo de e-mail; o assunto e o texto padrão do tipo anterior são trocados pelos do novo. */
+  const pickKind = (k: Kind) => {
+    if (client) {
+      if (!subject || subject === KIND_TEXT[kind].subject(client.name)) setSubject(KIND_TEXT[k].subject(client.name));
+      if (!body || body === KIND_TEXT[kind].body(client.name)) setBody(KIND_TEXT[k].body(client.name));
+    }
+    setKind(k);
     setPreview(null);
     setConfirming(false);
   };
@@ -167,6 +197,7 @@ export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () 
           subject,
           body,
           attachmentName: file?.name,
+          kind,
           images: imgs.map((im, i) => ({ cid: `pagina-${i + 1}`, alt: `Página ${im.page} do relatório` })),
         }),
       });
@@ -193,6 +224,7 @@ export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () 
       fd.set("companyId", companyId);
       fd.set("subject", subject);
       fd.set("body", body);
+      fd.set("kind", kind);
       if (file) fd.set("pdf", file);
       for (const [i, im] of (await pageImages()).entries()) fd.append("imagens", im.blob, `pagina-${i + 1}.jpg`);
       const res = await fetch("/api/relatorios/site/enviar", { method: "POST", body: fd });
@@ -212,8 +244,14 @@ export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () 
   const sizeLabel = file ? `${(file.size / 1024 / 1024).toLocaleString("pt-BR", { maximumFractionDigits: 1 })} MB` : "";
 
   return (
-    <Modal open={open} title="Enviar relatório do site" onClose={onClose}>
+    <Modal open={open} title="Enviar relatório ou fatura" onClose={onClose}>
       <div className="space-y-3">
+        <Field label="Tipo de e-mail">
+          <select value={kind} onChange={(e) => pickKind(e.target.value === "fatura" ? "fatura" : "relatorio")} className={fieldClass}>
+            <option value="relatorio">Relatório do site</option>
+            <option value="fatura">Fatura</option>
+          </select>
+        </Field>
         {loadError && <p className="text-[12px] text-danger">Não foi possível carregar os clientes: {loadError}</p>}
         <Field label="Cliente">
           <select value={companyId} onChange={(e) => pickClient(e.target.value)} className={fieldClass}>
@@ -235,7 +273,7 @@ export function SiteReportModal({ open, onClose }: { open: boolean; onClose: () 
         <Field label="Texto do e-mail (linha em branco separa parágrafos; linhas com • viram lista; [imagens] marca onde entram as páginas)">
           <textarea value={body} onChange={(e) => { setBody(e.target.value); setPreview(null); }} rows={10} className={fieldClass} />
         </Field>
-        <Field label="Relatório em PDF (até 4 MB)">
+        <Field label={kind === "fatura" ? "Fatura em PDF (até 4 MB)" : "Relatório em PDF (até 4 MB)"}>
           <input
             type="file"
             accept="application/pdf,.pdf"

@@ -12,10 +12,21 @@ export type SiteReportEmail = {
   subject: string;
   /** Texto do e-mail. Parágrafos separados por linha em branco; linhas que começam com "•" ou "-" viram lista. */
   body: string;
+  /** "relatorio" (padrão) ou "fatura": muda o título pequeno do e-mail e o aviso do anexo. */
+  kind?: SiteEmailKind;
   /** Nome do arquivo anexado, mostrado no aviso do e-mail. */
   attachmentName?: string | null;
   /** Páginas do relatório mostradas como imagem no corpo do e-mail (src = "cid:<cid>"). */
   images?: { cid: string; alt: string }[];
+};
+
+export type SiteEmailKind = "relatorio" | "fatura";
+export function normalizeSiteEmailKind(v: unknown): SiteEmailKind {
+  return v === "fatura" ? "fatura" : "relatorio";
+}
+const KIND_LABEL: Record<SiteEmailKind, { eyebrow: string; attachment: string }> = {
+  relatorio: { eyebrow: "Relatório do site", attachment: "Relatório em anexo" },
+  fatura: { eyebrow: "Fatura", attachment: "Fatura em anexo" },
 };
 
 /** Linha do texto que marca onde entram as imagens. Sem ela, as imagens entram depois do 2º parágrafo. */
@@ -60,11 +71,12 @@ function renderBlock(block: string) {
 }
 
 export function renderSiteReportEmail(r: SiteReportEmail) {
+  const label = KIND_LABEL[normalizeSiteEmailKind(r.kind)];
   const attachment = r.attachmentName
     ? `<table role="presentation" cellpadding="0" cellspacing="0" style="margin:6px 0 16px;width:100%"><tr><td style="padding:12px 14px;background:${BRAND.mintBg};border:1px solid ${BRAND.mintSoft};border-radius:12px;font-family:${FONT_TEXT};font-size:13px;color:${BRAND.body}">
-<strong style="color:${BRAND.emerald}">Relatório em anexo</strong> · ${esc(r.attachmentName)}</td></tr></table>`
+<strong style="color:${BRAND.emerald}">${label.attachment}</strong> · ${esc(r.attachmentName)}</td></tr></table>`
     : "";
-  const inner = `<p style="${S.eyebrow}">Relatório do site</p>${renderBody(r.body, r.images)}${attachment}`;
+  const inner = `<p style="${S.eyebrow}">${label.eyebrow}</p>${renderBody(r.body, r.images)}${attachment}`;
   const text = r.body
     .trim()
     .split(/\n\s*\n/)
