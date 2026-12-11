@@ -3,15 +3,36 @@
   "emissao": "11/12/2026",
   "vencimento": "12/12/2026",
   "referencia": "Dezembro/2026",
-  "emissor": {"nome": "Agência Alien Marketing Inteligente", "linhas": ["CNPJ: 48.265.092/0001-68", "Belo Horizonte, MG"]},
-  "cliente": {"nome": "Antonio Meneghin", "linhas": ["Montes Claros, MG"]},
-  "itens": [{"descricao": "Gestão, manutenção e suporte do site www.meneghin.com", "periodo": "Dezembro/2026", "qtd": 1, "valor": 300.00}],
-  "valor": 300.00,
+  "emissor": {
+    "nome": "Agência Alien Marketing Inteligente",
+    "linhas": [
+      "CNPJ: 48.265.092/0001-68",
+      "Belo Horizonte, MG"
+    ]
+  },
+  "cliente": {
+    "nome": "Antonio Meneghin",
+    "linhas": [
+      "Montes Claros, MG"
+    ]
+  },
+  "itens": [
+    {
+      "descricao": "Gestão, manutenção e suporte do site www.meneghin.com",
+      "periodo": "Dezembro/2026",
+      "qtd": 1,
+      "valor": 300.0
+    }
+  ],
+  "valor": 300.0,
   "favorecido": "Gabriel Alencar Rego",
   "pix_chave": "alientrafego@gmail.com",
   "pix_nome": "48265092 GABRIEL ALENCAR",
   "pix_cidade": "MONTES CLAROS",
   "pix_descricao": "Fatura 0002/2026",
   "txid": "FAT00022026MENEGHIN",
-  "observacoes": ["Após o pagamento, envie o comprovante pelo WhatsApp para confirmarmos o recebimento."]
+  "observacoes": [
+    "Após o pagamento, envie o comprovante pelo WhatsApp para confirmarmos o recebimento."
+  ],
+  "pix_codigo": "00020101021226700014BR.GOV.BCB.PIX0122alientrafego@gmail.com0222Pagamento gabriel-alen5204000053039865406300.005802BR592448265092 GABRIEL ALENCAR6013MONTES CLAROS62290525QRCCEQ8O0URAXTPKMioByPZqa63047F5E"
 }
